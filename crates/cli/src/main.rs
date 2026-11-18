@@ -901,6 +901,8 @@ fn guess_mime(path: &Path) -> &'static str {
         "js" => "application/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
         "json" => "application/json",
         _ => "application/octet-stream",
     }
