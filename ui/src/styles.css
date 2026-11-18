@@ -2118,9 +2118,17 @@ body {
   border-bottom: 1px solid var(--border-color);
 }
 
-.about-hero-icon {
-  font-size: 34px;
-  margin-bottom: 4px;
+.about-hero-icon-img {
+  width: 48px;
+  height: 48px;
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.about-header-icon-img {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 .about-hero-title {

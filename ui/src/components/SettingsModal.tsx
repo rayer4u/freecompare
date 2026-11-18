@@ -787,6 +787,13 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
                   <Show when={activeTab() === "about"}>
                     <div class="settings-group">
                       <h4 class="settings-title">{t("about.modal_title")}</h4>
+                      <div style={{ display: "flex", "align-items": "center", gap: "12px", "margin-top": "10px", "margin-bottom": "4px" }}>
+                        <img src="/icon.png" alt="FreeCompare" style={{ width: "42px", height: "42px", display: "block" }} />
+                        <div>
+                          <div style={{ "font-size": "15px", "font-weight": "700", color: "var(--text-primary)" }}>{t("about.app_title")}</div>
+                          <div style={{ "font-size": "12px", color: "var(--text-secondary)", "margin-top": "2px" }}>{t("about.subtitle")}</div>
+                        </div>
+                      </div>
                       <Show
                         when={appInfo()}
                         fallback={<p style={{ "font-size": "12px", opacity: "0.8" }}>{t("about.loading")}</p>}

@@ -7,7 +7,6 @@ import { TextDiffView } from "./views/TextDiffView";
 import { FolderDiffView } from "./views/FolderDiffView";
 import { Merge3WayView } from "./views/Merge3WayView";
 import { SettingsModal } from "./components/SettingsModal";
-import { AboutModal } from "./components/AboutModal";
 import { currentLocale, setLocale, toggleLocale, t } from "./i18n";
 import { shouldBlockGlobalEscape } from "./utils/preferences";
 
@@ -15,7 +14,6 @@ export const App: Component = () => {
   const [theme, setTheme] = createSignal<"dark" | "light">("dark");
   const [userPrefs, setUserPrefs] = createSignal<UserPreferencesDto | null>(null);
   const [showSettings, setShowSettings] = createSignal(false);
-  const [showAbout, setShowAbout] = createSignal(false);
   // Start cleanly on the Home tab without any pre-populated fake demo tabs!
   const [tabs, setTabs] = createStore<WorkspaceTab[]>([
     { id: "tab-home", title: "🏠 新建会话", kind: "home" },
@@ -315,7 +313,6 @@ export const App: Component = () => {
         if (
           shouldBlockGlobalEscape({
             showSettings: showSettings(),
-            showAbout: showAbout(),
             doc: document,
           })
         ) {
@@ -555,13 +552,6 @@ export const App: Component = () => {
           >
             ⚙️
           </button>
-          <button
-            class="header-mini-btn"
-            onClick={() => setShowAbout(true)}
-            title={t("header.about_tooltip")}
-          >
-            ℹ️
-          </button>
         </div>
       </header>
 
@@ -669,10 +659,6 @@ export const App: Component = () => {
             }
           }}
         />
-      </Show>
-
-      <Show when={showAbout()}>
-        <AboutModal onClose={() => setShowAbout(false)} />
       </Show>
     </div>
   );
