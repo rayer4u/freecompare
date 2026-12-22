@@ -30,12 +30,14 @@ import {
   FolderItemStatus,
   FolderSubtreeResult,
   SiblingDiffFileItem,
+  SubmoduleDiffOpenResult,
 } from "../types";
 
 interface FolderDiffViewProps {
   isActive?: boolean;
   initialLeftDir?: string;
   initialRightDir?: string;
+  repoRootHint?: string;
   expandAll?: boolean;
   filters?: string[];
   userPrefs?: UserPreferencesDto | null;
@@ -49,7 +51,8 @@ interface FolderDiffViewProps {
   onOpenFolderDiff?: (
     leftFullPath: string,
     rightFullPath: string,
-    relativePath: string
+    relativePath: string,
+    repoRootHint?: string
   ) => void;
   onUpdateTabTitle?: (newTitle: string) => void;
 }
@@ -420,7 +423,7 @@ export const FolderDiffView: Component<FolderDiffViewProps> = (props) => {
       }));
   };
 
-  const openEntry = (entry: FolderEntryDto) => {
+  const openEntry = async (entry: FolderEntryDto) => {
     if (!entry.is_dir) {
       const lRoot = folderData().left_root;
       const rRoot = folderData().right_root;
@@ -428,6 +431,37 @@ export const FolderDiffView: Component<FolderDiffViewProps> = (props) => {
         entry.status === "right_only" ? "" : joinComparePath(lRoot, entry.relative_path);
       const rightFullPath =
         entry.status === "left_only" ? "" : joinComparePath(rRoot, entry.relative_path);
+
+      const mayBeGitlink =
+        !isSftpUri(lRoot) &&
+        !isSftpUri(rRoot) &&
+        (entry.left_size === null || entry.left_size <= 256) &&
+        (entry.right_size === null || entry.right_size <= 256);
+
+      if (mayBeGitlink && props.onOpenFolderDiff) {
+        try {
+          const subRes = await callRustRpc<SubmoduleDiffOpenResult>("resolve_submodule_diff", {
+            left_path: leftFullPath,
+            right_path: rightFullPath,
+            rel_path: entry.relative_path,
+            parent_left_root: lRoot,
+            parent_right_root: rRoot,
+            repo_root_hint: props.repoRootHint ?? null,
+          });
+          if (subRes?.is_submodule && subRes.left_dir && subRes.right_dir) {
+            props.onOpenFolderDiff(
+              subRes.left_dir,
+              subRes.right_dir,
+              subRes.title ?? entry.relative_path,
+              subRes.submodule_repo_root ?? undefined
+            );
+            return;
+          }
+        } catch (err) {
+          notify(String(err));
+        }
+      }
+
       props.onOpenFileDiff(
         leftFullPath,
         rightFullPath,

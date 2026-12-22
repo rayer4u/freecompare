@@ -36,6 +36,9 @@ interface VirtualDiffViewportProps {
   onEditLine: (isLeft: boolean, lineNo1Based: number, newText: string) => void;
   scrollTriggerRow?: number | null;
   scrollTriggerTick?: number;
+  restoreScrollTop?: number | null;
+  restoreScrollTick?: number;
+  onScrollPositionChange?: (scrollTop: number) => void;
   activeSearchRowIdx?: number | null;
   searchMatchSet?: Set<number>;
   onContextMenu?: (
@@ -78,6 +81,18 @@ export const VirtualDiffViewport: Component<VirtualDiffViewportProps> = (props) 
     if (targetRow !== null && targetRow !== undefined && scrollContainerRef) {
       const targetTop = Math.max(0, targetRow * ROW_HEIGHT - viewportHeight() / 3);
       scrollContainerRef.scrollTo({ top: targetTop, behavior: "smooth" });
+    }
+  });
+
+  createEffect(() => {
+    void props.restoreScrollTick;
+    const targetTop = props.restoreScrollTop;
+    if (targetTop !== null && targetTop !== undefined && scrollContainerRef) {
+      requestAnimationFrame(() => {
+        if (!scrollContainerRef) return;
+        scrollContainerRef.scrollTop = targetTop;
+        setScrollTop(scrollContainerRef.scrollTop);
+      });
     }
   });
 
@@ -162,8 +177,10 @@ export const VirtualDiffViewport: Component<VirtualDiffViewportProps> = (props) 
         }}
         class="virtual-scroll-viewport"
         onScroll={(e) => {
-          setScrollTop(e.currentTarget.scrollTop);
+          const st = e.currentTarget.scrollTop;
+          setScrollTop(st);
           setViewportHeight(e.currentTarget.clientHeight);
+          props.onScrollPositionChange?.(st);
         }}
       >
         <div

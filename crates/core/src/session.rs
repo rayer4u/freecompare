@@ -31,6 +31,15 @@ pub struct SessionRecord {
     pub updated_at_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SiblingDiffFileItem {
+    pub relative_path: String,
+    pub left_full_path: String,
+    pub right_full_path: String,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StartupLaunchSession {
     pub kind: Option<SessionKind>,
@@ -47,6 +56,8 @@ pub struct StartupLaunchSession {
     pub review_mode: bool,
     pub seq_index: Option<u32>,
     pub seq_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sibling_files: Vec<SiblingDiffFileItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

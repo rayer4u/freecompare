@@ -169,10 +169,20 @@ export interface SiblingDiffFileItem {
   status: FolderItemStatus;
 }
 
+export interface SubmoduleDiffOpenResult {
+  is_submodule: boolean;
+  left_dir: string | null;
+  right_dir: string | null;
+  submodule_repo_root: string | null;
+  title: string | null;
+}
+
 export interface WorkspaceTab {
   id: string;
   title: string;
   kind: SessionTabKind;
+  parentTabId?: string;
+  repoRootHint?: string;
   leftPath?: string;
   rightPath?: string;
   basePath?: string;

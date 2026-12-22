@@ -12,6 +12,16 @@ import { VirtualDiffViewport } from "../engine/VirtualDiffViewport";
 import { t } from "../i18n";
 import { computeNextHunkIndex } from "../utils/preferences";
 import {
+  buildFileScrollKey,
+  type FileScrollSnapshot,
+  resolveSiblingScrollTarget,
+} from "../utils/tab_navigation";
+import {
+  buildSiblingFileTree,
+  flattenVisibleFileTree,
+  getAncestorDirPaths,
+} from "../utils/file_tree";
+import {
   displayPathBaseName,
   isSftpUri,
   maskSftpPassword,
@@ -165,17 +175,101 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     );
   });
 
+  const fileScrollMemory = new Map<string, FileScrollSnapshot>();
+  let currentScrollTop = 0;
+  const [collapsedSidebarDirs, setCollapsedSidebarDirs] = createSignal<Set<string>>(
+    new Set()
+  );
+  const [sidebarWidth, setSidebarWidth] = createSignal(280);
+  const startSidebarResize = (e: MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth();
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(560, Math.max(180, startW + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+  const siblingFileTree = createMemo(() =>
+    buildSiblingFileTree(props.siblingFiles ?? [])
+  );
+  const visibleSidebarRows = createMemo(() =>
+    flattenVisibleFileTree(siblingFileTree(), collapsedSidebarDirs())
+  );
+
+  const toggleSidebarDir = (dirPath: string) => {
+    setCollapsedSidebarDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  };
+
   const switchToSiblingFile = async (targetIdx: number) => {
     const list = props.siblingFiles ?? [];
     if (list.length === 0) return;
     const wrapped = (targetIdx + list.length) % list.length;
     const target = list[wrapped];
+
+    const prevKey = buildFileScrollKey(leftPath(), rightPath());
+    if (leftPath().trim() || rightPath().trim()) {
+      fileScrollMemory.set(prevKey, {
+        scrollTop: currentScrollTop,
+        activeHunkIdx: activeHunkIdx(),
+      });
+    }
+
     setLeftPath(target.leftFullPath);
     setRightPath(target.rightFullPath);
-    setActiveHunkIdx(0);
+    const ancestors = getAncestorDirPaths(target.relativePath);
+    if (ancestors.some((a) => collapsedSidebarDirs().has(a))) {
+      setCollapsedSidebarDirs((prev) => {
+        const next = new Set(prev);
+        for (const a of ancestors) next.delete(a);
+        return next;
+      });
+    }
     const shortName = target.relativePath.split("/").pop() ?? target.relativePath;
     props.onUpdateTabTitle?.(shortName);
-    await handleLoadDiskPaths(target.leftFullPath, target.rightFullPath);
+
+    if (!target.leftFullPath) {
+      CompareBackendClient.replaceSideText(props.sessionId, true, "");
+    }
+    if (!target.rightFullPath) {
+      CompareBackendClient.replaceSideText(props.sessionId, false, "");
+    }
+
+    await handleLoadDiskPaths(target.leftFullPath, target.rightFullPath, true);
+
+    const current = summary();
+    const firstHunk = current.hunks.length > 0 ? current.hunks[0] : null;
+    const action = resolveSiblingScrollTarget(
+      fileScrollMemory,
+      target.leftFullPath,
+      target.rightFullPath,
+      firstHunk ? firstHunk.virtual_start : null
+    );
+    if (action.mode === "restore") {
+      setActiveHunkIdx(action.activeHunkIdx);
+      currentScrollTop = action.scrollTop;
+      triggerRestoreScrollTop(action.scrollTop);
+    } else {
+      setActiveHunkIdx(0);
+      triggerScrollToRow(action.row);
+      const slice = CompareBackendClient.getViewportSlice(
+        props.sessionId,
+        action.row,
+        1
+      );
+      if (slice.rows[0]) setSelectedRow(slice.rows[0]);
+    }
   };
 
   const [options, setOptions] = createSignal<DiffOptions>({
@@ -212,6 +306,8 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
   const [selectedRow, setSelectedRow] = createSignal<ViewportRowDto | null>(null);
   const [scrollTriggerRow, setScrollTriggerRow] = createSignal<number | null>(null);
   const [scrollTriggerTick, setScrollTriggerTick] = createSignal(0);
+  const [restoreScrollTop, setRestoreScrollTop] = createSignal<number | null>(null);
+  const [restoreScrollTick, setRestoreScrollTick] = createSignal(0);
   const [isDiffing, setIsDiffing] = createSignal(false);
   const [toastMsg, setToastMsg] = createSignal<string | null>(null);
 
@@ -230,6 +326,11 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
   const triggerScrollToRow = (rowIdx: number) => {
     setScrollTriggerRow(rowIdx);
     setScrollTriggerTick((v) => v + 1);
+  };
+
+  const triggerRestoreScrollTop = (scrollTopVal: number) => {
+    setRestoreScrollTop(scrollTopVal);
+    setRestoreScrollTick((v) => v + 1);
   };
 
   const searchMatches = createMemo(() => {
@@ -630,7 +731,11 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     }
   };
 
-  const handleLoadDiskPaths = async (overrideL?: string, overrideR?: string) => {
+  const handleLoadDiskPaths = async (
+    overrideL?: string,
+    overrideR?: string,
+    skipAutoScroll = false
+  ) => {
     const l = (overrideL ?? leftPath()).trim();
     const r = (overrideR ?? rightPath()).trim();
     if (!l && !r) return;
@@ -656,21 +761,24 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
         lastLoadedRightPath = r;
         setSummary(loaded);
         setVersionTick((t) => t + 1);
-        if (autoJumpFirstDiff() && loaded.hunks.length > 0) {
-          setActiveHunkIdx(0);
-          const firstHunk = loaded.hunks[0];
-          triggerScrollToRow(firstHunk.virtual_start);
-          const slice = CompareBackendClient.getViewportSlice(
-            props.sessionId,
-            firstHunk.virtual_start,
-            1
-          );
-          if (slice.rows[0]) setSelectedRow(slice.rows[0]);
-        } else {
-          const initial = CompareBackendClient.getViewportSlice(props.sessionId, 0, 50);
-          const firstDiff =
-            initial.rows.find((row) => row.status !== "equal") ?? initial.rows[0];
-          if (firstDiff) setSelectedRow(firstDiff);
+        if (!skipAutoScroll) {
+          if (autoJumpFirstDiff() && loaded.hunks.length > 0) {
+            setActiveHunkIdx(0);
+            const firstHunk = loaded.hunks[0];
+            triggerScrollToRow(firstHunk.virtual_start);
+            const slice = CompareBackendClient.getViewportSlice(
+              props.sessionId,
+              firstHunk.virtual_start,
+              1
+            );
+            if (slice.rows[0]) setSelectedRow(slice.rows[0]);
+          } else {
+            triggerScrollToRow(0);
+            const initial = CompareBackendClient.getViewportSlice(props.sessionId, 0, 50);
+            const firstDiff =
+              initial.rows.find((row) => row.status !== "equal") ?? initial.rows[0];
+            if (firstDiff) setSelectedRow(firstDiff);
+          }
         }
         const lBase = displayPathBaseName(l);
         const rBase = displayPathBaseName(r);
@@ -1451,13 +1559,14 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
         <Show when={showFilesSidebar() && (props.siblingFiles?.length ?? 0) > 0}>
           <aside
             style={{
-              width: "240px",
+              width: `${sidebarWidth()}px`,
               "border-right": "1px solid var(--border-color)",
               background: "var(--bg-panel)",
               display: "flex",
               "flex-direction": "column",
               "flex-shrink": "0",
               overflow: "hidden",
+              position: "relative",
             }}
           >
             <div
@@ -1475,22 +1584,56 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
               <span style={{ "font-size": "11px", opacity: "0.7" }}>{t("text_diff.switch_hint")}</span>
             </div>
             <div style={{ flex: "1", "overflow-y": "auto", padding: "4px 0" }}>
-              <For each={props.siblingFiles}>
-                {(item, idx) => {
-                  const isActive = () => idx() === currentSiblingIdx();
+              <For each={visibleSidebarRows()}>
+                {(row) => {
+                  if (row.kind === "dir") {
+                    return (
+                      <div
+                        onClick={() => toggleSidebarDir(row.path)}
+                        style={{
+                          padding: `4px 10px 4px ${8 + row.depth * 10}px`,
+                          cursor: "pointer",
+                          "font-size": "12px",
+                          display: "flex",
+                          "align-items": "center",
+                          gap: "5px",
+                          "border-left": "3px solid transparent",
+                          "white-space": "nowrap",
+                          overflow: "hidden",
+                          "text-overflow": "ellipsis",
+                          opacity: "0.9",
+                          "font-weight": "600",
+                        }}
+                        title={row.path}
+                      >
+                        <span style={{ "font-size": "10px", width: "10px", "flex-shrink": "0" }}>
+                          {row.collapsed ? "▶" : "▾"}
+                        </span>
+                        <span style={{ "flex-shrink": "0" }}>📁</span>
+                        <span style={{ overflow: "hidden", "text-overflow": "ellipsis", flex: "1" }}>
+                          {row.name}
+                        </span>
+                        <span style={{ "font-size": "11px", opacity: "0.6", "flex-shrink": "0" }}>
+                          ({row.fileCount})
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  const isActive = () => row.siblingIndex === currentSiblingIdx();
                   const statusBadge =
-                    item.status === "modified"
+                    row.item.status === "modified"
                       ? "≠"
-                      : item.status === "left_only"
+                      : row.item.status === "left_only"
                       ? "←"
-                      : item.status === "right_only"
+                      : row.item.status === "right_only"
                       ? "→"
                       : "=";
                   return (
                     <div
-                      onClick={() => switchToSiblingFile(idx())}
+                      onClick={() => switchToSiblingFile(row.siblingIndex)}
                       style={{
-                        padding: "5px 10px",
+                        padding: `5px 10px 5px ${8 + row.depth * 10}px`,
                         cursor: "pointer",
                         "font-size": "12px",
                         display: "flex",
@@ -1506,19 +1649,32 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
                         overflow: "hidden",
                         "text-overflow": "ellipsis",
                       }}
-                      title={item.relativePath}
+                      title={row.item.relativePath}
                     >
-                      <span style={{ opacity: "0.8", "font-family": "monospace" }}>
+                      <span style={{ opacity: "0.8", "font-family": "monospace", "flex-shrink": "0" }}>
                         {statusBadge}
                       </span>
                       <span style={{ overflow: "hidden", "text-overflow": "ellipsis" }}>
-                        {item.relativePath}
+                        {row.name}
                       </span>
                     </div>
                   );
                 }}
               </For>
             </div>
+            <div
+              onMouseDown={startSidebarResize}
+              title="拖拽调整侧边栏宽度"
+              style={{
+                position: "absolute",
+                top: "0",
+                right: "0",
+                width: "4px",
+                height: "100%",
+                cursor: "col-resize",
+                "z-index": "10",
+              }}
+            />
           </aside>
         </Show>
 
@@ -1569,6 +1725,11 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
           onEditLine={handleEditLine}
           scrollTriggerRow={scrollTriggerRow()}
           scrollTriggerTick={scrollTriggerTick()}
+          restoreScrollTop={restoreScrollTop()}
+          restoreScrollTick={restoreScrollTick()}
+          onScrollPositionChange={(st) => {
+            currentScrollTop = st;
+          }}
           activeSearchRowIdx={activeSearchRowIdx()}
           searchMatchSet={searchMatchSet()}
           onContextMenu={(e, row, side) => {

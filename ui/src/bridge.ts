@@ -58,6 +58,7 @@ export interface StartupLaunchSessionDto {
   review_mode: boolean;
   seq_index?: number | null;
   seq_total?: number | null;
+  sibling_files?: import("./types").SiblingDiffFileItem[];
 }
 
 export interface SessionRecordDto {

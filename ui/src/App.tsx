@@ -9,6 +9,7 @@ import { Merge3WayView } from "./views/Merge3WayView";
 import { SettingsModal } from "./components/SettingsModal";
 import { currentLocale, setLocale, toggleLocale, t } from "./i18n";
 import { shouldBlockGlobalEscape } from "./utils/preferences";
+import { resolveParentTabOnClose } from "./utils/tab_navigation";
 
 export const App: Component = () => {
   const [theme, setTheme] = createSignal<"dark" | "light">("dark");
@@ -273,6 +274,10 @@ export const App: Component = () => {
         reviewMode: startup.review_mode,
         seqIndex: startup.seq_index,
         seqTotal: startup.seq_total,
+        siblingFiles:
+          startup.sibling_files && startup.sibling_files.length > 0
+            ? startup.sibling_files
+            : undefined,
       };
       if (startup.kind === "folder_compare") {
         launchSession(
@@ -369,12 +374,12 @@ export const App: Component = () => {
    */
   const handleCloseOrExitActiveSession = async () => {
     const current = activeTab();
-    // If there is a parent Folder Compare tab and we are inside a Two-Way file tab opened from it, pop back to Folder tab
-    const folderTab = tabs.find((t) => t.kind === "folder");
-    if (current.kind === "two_way" && folderTab && tabs.length > 2) {
+    // If the active tab was opened from a parent Folder Compare tab (file diff or submodule folder diff), pop back to the parent tab
+    const parentId = resolveParentTabOnClose(tabs, current);
+    if (parentId) {
       const filtered = tabs.filter((t) => t.id !== current.id);
       setTabs(filtered);
-      setActiveTabId(folderTab.id);
+      setActiveTabId(parentId);
       return;
     }
 
@@ -596,6 +601,7 @@ export const App: Component = () => {
                   isActive={tab.id === activeTabId()}
                   initialLeftDir={tab.leftPath}
                   initialRightDir={tab.rightPath}
+                  repoRootHint={tab.repoRootHint}
                   expandAll={tab.expandAll}
                   filters={tab.filters}
                   userPrefs={userPrefs()}
@@ -607,17 +613,17 @@ export const App: Component = () => {
                       leftFullPath,
                       rightFullPath,
                       undefined,
-                      { siblingFiles }
+                      { siblingFiles, parentTabId: tab.id }
                     )
                   }
-                  onOpenFolderDiff={(leftFullPath, rightFullPath, relPath) =>
+                  onOpenFolderDiff={(leftFullPath, rightFullPath, relPath, repoRootHint) =>
                     launchSession(
                       "folder",
                       relPath.split("/").pop() ?? relPath,
                       leftFullPath,
                       rightFullPath,
                       undefined,
-                      { filters: tab.filters }
+                      { filters: tab.filters, parentTabId: tab.id, repoRootHint }
                     )
                   }
                   onUpdateTabTitle={(newTitle) => {

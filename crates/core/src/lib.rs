@@ -11,6 +11,7 @@ pub mod office;
 pub mod session;
 pub mod sftp;
 pub mod sftp_sites;
+pub mod submodule;
 pub mod syntax;
 pub mod vfs;
 
@@ -42,5 +43,10 @@ pub use folder::{
     FolderSyncPlan,
 };
 pub use session::{
-    SessionKind, SessionManager, SessionRecord, StartupLaunchSession, UserPreferences,
+    SessionKind, SessionManager, SessionRecord, SiblingDiffFileItem, StartupLaunchSession,
+    UserPreferences,
+};
+pub use submodule::{
+    collect_git_difftool_flattened_files, is_git_difftool_dir_pair, parse_subproject_commit_str,
+    resolve_submodule_diff, SubmoduleDiffOpenResult,
 };

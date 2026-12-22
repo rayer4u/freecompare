@@ -227,6 +227,7 @@ impl AppBackend {
                     review_mode: inv.review_mode,
                     seq_index,
                     seq_total,
+                    sibling_files: Vec::new(),
                 };
                 *self.manager.startup_session.write() = Some(launch.clone());
                 Ok(launch)
@@ -260,6 +261,7 @@ impl AppBackend {
                     review_mode: inv.review_mode,
                     seq_index,
                     seq_total,
+                    sibling_files: Vec::new(),
                 };
                 *self.manager.startup_session.write() = Some(launch.clone());
                 Ok(launch)
@@ -281,6 +283,44 @@ impl AppBackend {
                     || (vfs::is_dir(&left) && vfs::is_dir(&right));
 
                 if is_dir {
+                    if inv.forced_viewer != Some(ForcedViewerKind::FolderCompare)
+                        && freecompare_core::is_git_difftool_dir_pair(&left, &right)
+                    {
+                        let flattened =
+                            freecompare_core::collect_git_difftool_flattened_files(&left, &right);
+                        if let Some(first) = flattened.first() {
+                            let resp = self.open_two_way_files(
+                                &first.left_full_path,
+                                &first.right_full_path,
+                                DiffOptions::default(),
+                                200,
+                            )?;
+                            let first_title = Path::new(&first.relative_path)
+                                .file_name()
+                                .map(|s| s.to_string_lossy().to_string())
+                                .unwrap_or_else(|| first.relative_path.clone());
+                            let launch = StartupLaunchSession {
+                                kind: Some(SessionKind::TwoWayText),
+                                session_id: Some(resp.session_id),
+                                title: first_title,
+                                left_path: first.left_full_path.clone(),
+                                right_path: first.right_full_path.clone(),
+                                base_path: None,
+                                output_path: None,
+                                titles: inv.titles.clone(),
+                                readonly: inv.readonly,
+                                expand_all: inv.expand_all,
+                                filters: inv.filters.clone(),
+                                review_mode: inv.review_mode,
+                                seq_index,
+                                seq_total,
+                                sibling_files: flattened,
+                            };
+                            *self.manager.startup_session.write() = Some(launch.clone());
+                            return Ok(launch);
+                        }
+                    }
+
                     self.manager.record_recent(
                         title.clone(),
                         SessionKind::FolderCompare,
@@ -304,6 +344,7 @@ impl AppBackend {
                         review_mode: inv.review_mode,
                         seq_index,
                         seq_total,
+                        sibling_files: Vec::new(),
                     };
                     *self.manager.startup_session.write() = Some(launch.clone());
                     Ok(launch)
@@ -328,6 +369,7 @@ impl AppBackend {
                         review_mode: inv.review_mode,
                         seq_index,
                         seq_total,
+                        sibling_files: Vec::new(),
                     };
                     *self.manager.startup_session.write() = Some(launch.clone());
                     Ok(launch)
@@ -395,6 +437,7 @@ impl AppBackend {
                     review_mode: inv.review_mode,
                     seq_index,
                     seq_total,
+                    sibling_files: Vec::new(),
                 };
                 *self.manager.startup_session.write() = Some(launch.clone());
                 Ok(launch)
@@ -1549,6 +1592,26 @@ impl AppBackend {
                 let code = args["code"].as_i64().unwrap_or(0) as i32;
                 self.exit_code.store(code, Ordering::SeqCst);
                 Ok(json!({ "exit_code": code }))
+            }
+            "resolve_submodule_diff" => {
+                let left_path = args["left_path"].as_str().unwrap_or("");
+                let right_path = args["right_path"].as_str().unwrap_or("");
+                let rel_path = args["rel_path"].as_str().unwrap_or("");
+                let parent_left_root = args["parent_left_root"].as_str().unwrap_or("");
+                let parent_right_root = args["parent_right_root"].as_str().unwrap_or("");
+                let repo_root_hint = args["repo_root_hint"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let res = freecompare_core::resolve_submodule_diff(
+                    left_path,
+                    right_path,
+                    rel_path,
+                    parent_left_root,
+                    parent_right_root,
+                    repo_root_hint,
+                )?;
+                Ok(json!(res))
             }
             _ => Err(format!("Unknown RPC command: {cmd}")),
         }

@@ -41,7 +41,8 @@ FreeCompare 聚焦**程序员高频刚需**（代码/文本对比、目录比对
 | **远程协议** | ✅ **内置 SFTP**、站点管理、加密保存密码与 `~/.ssh/config` 直连 | Standard 仅 FTP / Pro 支持 SFTP、FTPS、WebDAV 与云盘 |
 | **Git / CLI 兼容** | ✅ 兼容 `bcompare` 参数与 `-qc`，支持 `--install-git` 一键接入与 `--cli` 终端摘要 | ✅ 支持 CLI 与 Git difftool/mergetool |
 | **AI 编程审查守卫** | ✅ **原生支持**（AI 改文件前弹窗审查，一键通过/拒绝） | ❌ 无 |
-| **非文本扩展格式** | ❌ 暂不支持（聚焦代码与目录） | ✅ 支持图片、Hex、表格、PDF、音频等 |
+| **Office 文档与表格** | ✅ **只读比对**（Excel `.xlsx`/`.xlsm`/`.xlsb`/`.xls`/`.ods`、Word `.docx`，含 SFTP 远程文件） | ✅ 支持表格对比（其余扩展格式见下） |
+| **其他非文本格式** | ❌ 暂不支持（图片、Hex、PDF、音频、老式 `.doc` 等） | ✅ 支持图片、Hex、PDF、音频等 |
 
 ## 编译与安装 Release 命令行 (`fcompare`)
 
