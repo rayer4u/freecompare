@@ -13,6 +13,7 @@ import {
 } from "../src/bridge.ts";
 import {
   computeNextHunkIndex,
+  computeNextHunkIndexFromRow,
   computeThreeWayNavTarget,
   DEFAULT_FOLDER_EXCLUDE_GLOBS,
   formatGlyphText,
@@ -707,4 +708,141 @@ test("App global userPrefs syncs when update_user_preferences is called", async 
     "utf8"
   );
   assert.match(appSrc, /subscribeUserPreferences\(\(nextPrefs\) => \{\s*setUserPrefs\(nextPrefs\);/);
+});
+
+test("computeNextHunkIndexFromRow anchors prev/next diff navigation on clicked row", () => {
+  const hunks = [
+    { id: 0, virtual_start: 3, virtual_end: 5 },
+    { id: 1, virtual_start: 10, virtual_end: 12 },
+    { id: 2, virtual_start: 20, virtual_end: 24 },
+  ];
+
+  // Equal row before first hunk
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 1, hunk_id: null }, 2, 1, false),
+    { nextIdx: 0, boundary: null }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 1, hunk_id: null }, 2, -1, false),
+    { nextIdx: 0, boundary: "first" }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 1, hunk_id: null }, 0, -1, true),
+    { nextIdx: 2, boundary: null }
+  );
+
+  // Equal row between hunk 0 and hunk 1 (even if fallbackHunkIdx was 0 or 2)
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 7, hunk_id: null }, 0, 1, false),
+    { nextIdx: 1, boundary: null }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 7, hunk_id: null }, 2, -1, false),
+    { nextIdx: 0, boundary: null }
+  );
+
+  // Equal row after last hunk
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 30, hunk_id: null }, 0, 1, false),
+    { nextIdx: 2, boundary: "last" }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 30, hunk_id: null }, 0, 1, true),
+    { nextIdx: 0, boundary: null }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 30, hunk_id: null }, 0, -1, false),
+    { nextIdx: 2, boundary: null }
+  );
+
+  // Row inside hunk 1 (including when rowFilter==="diffs" re-indexes virtual_idx)
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 2, hunk_id: 1 }, 0, 1, false),
+    { nextIdx: 2, boundary: null }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 2, hunk_id: 1 }, 2, -1, false),
+    { nextIdx: 0, boundary: null }
+  );
+
+  // Adjacent hunks: row at virtual_end of hunk A (which is virtual_start of hunk B)
+  const adjacentHunks = [
+    { id: 0, virtual_start: 2, virtual_end: 4 },
+    { id: 1, virtual_start: 4, virtual_end: 6 },
+  ];
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(adjacentHunks, { virtual_idx: 4, hunk_id: 1 }, 0, -1, false),
+    { nextIdx: 0, boundary: null }
+  );
+
+  // delta === 0 (Alt+Home/End) or selectedRow === null falls back to fallbackHunkIdx
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, { virtual_idx: 7, hunk_id: null }, 2, 0, false),
+    { nextIdx: 2, boundary: null }
+  );
+  assert.deepStrictEqual(
+    computeNextHunkIndexFromRow(hunks, null, 1, 1, false),
+    { nextIdx: 2, boundary: null }
+  );
+});
+
+test("computeThreeWayNavTarget anchors on selectedRowIdx when provided", () => {
+  const mixedHunks: ThreeWayHunk[] = [
+    {
+      id: 0,
+      status: "left_modified",
+      resolution: "use_left",
+      virtual_start: 1,
+      virtual_end: 2,
+      base_range: { start: 1, end: 2 },
+      left_range: { start: 1, end: 2 },
+      right_range: { start: 1, end: 2 },
+    },
+    {
+      id: 1,
+      status: "conflict",
+      resolution: "unresolved",
+      virtual_start: 5,
+      virtual_end: 8,
+      base_range: { start: 5, end: 6 },
+      left_range: { start: 5, end: 8 },
+      right_range: { start: 5, end: 7 },
+    },
+    {
+      id: 2,
+      status: "conflict",
+      resolution: "unresolved",
+      virtual_start: 15,
+      virtual_end: 18,
+      base_range: { start: 13, end: 14 },
+      left_range: { start: 15, end: 18 },
+      right_range: { start: 14, end: 16 },
+    },
+  ];
+
+  // Between conflict 1 and conflict 2
+  assert.strictEqual(computeThreeWayNavTarget(mixedHunks, 1, 1, false, 10).targetHunk?.id, 2);
+  assert.strictEqual(computeThreeWayNavTarget(mixedHunks, 2, -1, false, 10).targetHunk?.id, 1);
+
+  // Before first conflict
+  const beforeFirst = computeThreeWayNavTarget(mixedHunks, 2, -1, false, 3);
+  assert.strictEqual(beforeFirst.boundary, "first");
+  assert.strictEqual(beforeFirst.targetHunk?.id, 1);
+
+  // After last conflict with wrapAround
+  const afterLastWrap = computeThreeWayNavTarget(mixedHunks, 1, 1, true, 22);
+  assert.strictEqual(afterLastWrap.boundary, null);
+  assert.strictEqual(afterLastWrap.targetHunk?.id, 1);
+
+  // Inside conflict 2
+  assert.strictEqual(computeThreeWayNavTarget(mixedHunks, 1, -1, false, 16).targetHunk?.id, 1);
+});
+
+test("TextDiffView contracts: row-anchored jumpToHunk, toolbar disabled state, and non-empty currentSiblingIdx", () => {
+  const textViewSrc = fs.readFileSync(path.join(uiSrcDir, "views/TextDiffView.tsx"), "utf8");
+  assert.match(textViewSrc, /computeNextHunkIndexFromRow\(\s*hunks,\s*selectedRow\(\),\s*activeHunkIdx\(\),\s*delta/);
+  assert.match(textViewSrc, /disabled=\{prevHunkDisabled\(\)\}/);
+  assert.match(textViewSrc, /disabled=\{nextHunkDisabled\(\)\}/);
+  assert.match(textViewSrc, /\(lp !== "" && item\.leftFullPath === lp\)/);
+  assert.match(textViewSrc, /\(rp !== "" && item\.rightFullPath === rp\)/);
 });

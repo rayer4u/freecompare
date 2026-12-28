@@ -58,20 +58,27 @@ test("resolveSiblingScrollTarget jumps to first diff on first visit and restores
   memory.set(buildFileScrollKey("/l/a.rs", "/r/a.rs"), {
     scrollTop: 840,
     activeHunkIdx: 3,
+    selectedRowIdx: 17,
   });
 
   // First visit to file B (no hunks): jumps to row 0
   const fileB = resolveSiblingScrollTarget(memory, "/l/b.rs", "/r/b.rs", null);
   assert.deepEqual(fileB, { mode: "jump_row", row: 0 });
 
-  // Switching back to file A: restores saved scrollTop and activeHunkIdx
+  // Switching back to file A: restores saved scrollTop, activeHunkIdx, and selectedRowIdx
   const revisitA = resolveSiblingScrollTarget(memory, "/l/a.rs", "/r/a.rs", 42);
-  assert.deepEqual(revisitA, { mode: "restore", scrollTop: 840, activeHunkIdx: 3 });
+  assert.deepEqual(revisitA, {
+    mode: "restore",
+    scrollTop: 840,
+    activeHunkIdx: 3,
+    selectedRowIdx: 17,
+  });
 
   const viewportSrc = fs.readFileSync(
     path.resolve(import.meta.dirname, "../src/engine/VirtualDiffViewport.tsx"),
     "utf8"
   );
-  assert.match(viewportSrc, /behavior: "smooth"/);
+  assert.doesNotMatch(viewportSrc, /behavior:\s*"smooth"/);
+  assert.match(viewportSrc, /scrollContainerRef\.scrollTop = targetTop;/);
   assert.match(viewportSrc, /props\.restoreScrollTop/);
 });

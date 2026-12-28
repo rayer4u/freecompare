@@ -1440,6 +1440,11 @@ body {
   outline-offset: -1px;
 }
 
+.three-way-row-selected {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+}
+
 .status-3w-left_modified {
   background: rgba(34, 197, 94, 0.14);
 }

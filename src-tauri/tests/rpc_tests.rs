@@ -846,3 +846,74 @@ fn test_compare_subfolder_progress_and_cancel_rpc() {
         .unwrap();
     assert_eq!(cancel_after["cancelled"], false);
 }
+
+#[test]
+fn test_open_two_way_files_and_git_difftool_dir_with_empty_side_first_file() {
+    let dir = tempdir().unwrap();
+    let sample = dir.path().join("Sample.java");
+    fs::write(&sample, "class Sample {}\n").unwrap();
+
+    let backend = AppBackend::new();
+
+    // 1. open_two_way_files allows one empty side (left_only or right_only)
+    let left_only = backend
+        .open_two_way_files(
+            sample.to_str().unwrap(),
+            "",
+            freecompare_core::DiffOptions::default(),
+            50,
+        )
+        .expect("left_only open_two_way_files should succeed");
+    assert_eq!(left_only.right_path, "");
+    assert_eq!(left_only.summary.stats.deleted_hunks, 1);
+
+    let right_only = backend
+        .open_two_way_files(
+            "",
+            sample.to_str().unwrap(),
+            freecompare_core::DiffOptions::default(),
+            50,
+        )
+        .expect("right_only open_two_way_files should succeed");
+    assert_eq!(right_only.left_path, "");
+    assert_eq!(right_only.summary.stats.inserted_hunks, 1);
+
+    // Both empty must still error
+    assert!(backend
+        .open_two_way_files("", "", freecompare_core::DiffOptions::default(), 50)
+        .is_err());
+
+    // 2. configure_from_cli on a git-difftool dir pair where alphabetically first file is left_only
+    let difftool_root = dir.path().join("git-difftool.test123");
+    let left_dir = difftool_root.join("left");
+    let right_dir = difftool_root.join("right");
+    fs::create_dir_all(left_dir.join("a_pkg")).unwrap();
+    fs::create_dir_all(left_dir.join("z_pkg")).unwrap();
+    fs::create_dir_all(right_dir.join("z_pkg")).unwrap();
+
+    fs::write(left_dir.join("a_pkg/DeletedFirst.java"), "class DeletedFirst {}\n").unwrap();
+    fs::write(left_dir.join("z_pkg/Modified.java"), "class Modified { int v = 1; }\n").unwrap();
+    fs::write(right_dir.join("z_pkg/Modified.java"), "class Modified { int v = 2; }\n").unwrap();
+    fs::write(right_dir.join("z_pkg/Added.java"), "class Added {}\n").unwrap();
+
+    let inv = freecompare_core::CliInvocation::parse([
+        left_dir.to_string_lossy().as_ref(),
+        right_dir.to_string_lossy().as_ref(),
+    ])
+    .unwrap();
+    let launch = backend
+        .configure_from_cli(&inv)
+        .expect("configure_from_cli should succeed when first difftool file is left_only");
+    assert_eq!(
+        launch.kind,
+        Some(freecompare_core::session::SessionKind::TwoWayText)
+    );
+    assert!(launch.session_id.is_some());
+    assert_eq!(launch.right_path, "");
+    assert_eq!(launch.sibling_files.len(), 3);
+    assert_eq!(
+        launch.sibling_files[0].relative_path,
+        "a_pkg/DeletedFirst.java"
+    );
+    assert_eq!(launch.sibling_files[0].status, "left_only");
+}

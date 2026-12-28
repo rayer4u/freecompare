@@ -1,4 +1,4 @@
-import type { ThreeWayHunk } from "../types.ts";
+import type { ThreeWayHunk, TwoWayHunk, ViewportRowDto } from "../types.ts";
 
 export const DEFAULT_FOLDER_EXCLUDE_GLOBS = [
   ".git",
@@ -94,6 +94,55 @@ export function computeNextHunkIndex(
   return { nextIdx: candidate, boundary: null };
 }
 
+/**
+ * Computes the next or previous hunk index anchored on the currently selected row.
+ * - When `selectedRow` belongs to a hunk (`hunk_id !== null`), steps from that hunk.
+ * - When `selectedRow` is an `equal` row, steps to the first hunk after (`delta > 0`)
+ *   or last hunk before (`delta < 0`) `selectedRow.virtual_idx`.
+ * - Falls back to `fallbackHunkIdx` when `selectedRow` is null or `delta === 0`.
+ */
+export function computeNextHunkIndexFromRow(
+  hunks: readonly Pick<TwoWayHunk, "id" | "virtual_start" | "virtual_end">[],
+  selectedRow: Pick<ViewportRowDto, "virtual_idx" | "hunk_id"> | null,
+  fallbackHunkIdx: number,
+  delta: number,
+  wrapAround: boolean
+): HunkNavResult {
+  if (hunks.length === 0) {
+    return { nextIdx: 0, boundary: null };
+  }
+  if (delta === 0 || !selectedRow) {
+    return computeNextHunkIndex(fallbackHunkIdx, hunks.length, delta, wrapAround);
+  }
+  if (selectedRow.hunk_id !== null) {
+    const curIdx = hunks.findIndex((h) => h.id === selectedRow.hunk_id);
+    if (curIdx >= 0) {
+      return computeNextHunkIndex(curIdx, hunks.length, delta, wrapAround);
+    }
+  }
+
+  const rowIdx = selectedRow.virtual_idx;
+  if (delta > 0) {
+    for (let i = 0; i < hunks.length; i++) {
+      if (hunks[i].virtual_start > rowIdx) {
+        return { nextIdx: i, boundary: null };
+      }
+    }
+    return wrapAround
+      ? { nextIdx: 0, boundary: null }
+      : { nextIdx: hunks.length - 1, boundary: "last" };
+  }
+
+  for (let i = hunks.length - 1; i >= 0; i--) {
+    if (hunks[i].virtual_end <= rowIdx) {
+      return { nextIdx: i, boundary: null };
+    }
+  }
+  return wrapAround
+    ? { nextIdx: hunks.length - 1, boundary: null }
+    : { nextIdx: 0, boundary: "first" };
+}
+
 export interface ThreeWayNavResult {
   targetHunk: ThreeWayHunk | null;
   boundary: "first" | "last" | null;
@@ -102,18 +151,54 @@ export interface ThreeWayNavResult {
 /**
  * Selects the next or previous 3-way hunk for navigation.
  * Prioritizes unresolved/conflict hunks when any conflict exists; otherwise navigates all hunks.
+ * When `selectedRowIdx` is provided and `delta !== 0`, anchors navigation on that row.
  */
 export function computeThreeWayNavTarget(
   hunks: readonly ThreeWayHunk[],
   activeHunkId: number | null,
   delta: number,
-  wrapAround = true
+  wrapAround = true,
+  selectedRowIdx: number | null = null
 ): ThreeWayNavResult {
   if (hunks.length === 0) {
     return { targetHunk: null, boundary: null };
   }
   const conflicts = hunks.filter((h) => h.status === "conflict");
   const navList = conflicts.length > 0 ? conflicts : hunks;
+
+  if (selectedRowIdx !== null && delta !== 0) {
+    const insideIdx = navList.findIndex(
+      (h) => h.virtual_start <= selectedRowIdx && selectedRowIdx < h.virtual_end
+    );
+    if (insideIdx >= 0) {
+      const { nextIdx, boundary } = computeNextHunkIndex(
+        insideIdx,
+        navList.length,
+        delta,
+        wrapAround
+      );
+      return { targetHunk: navList[nextIdx], boundary };
+    }
+    if (delta > 0) {
+      for (let i = 0; i < navList.length; i++) {
+        if (navList[i].virtual_start > selectedRowIdx) {
+          return { targetHunk: navList[i], boundary: null };
+        }
+      }
+      return wrapAround
+        ? { targetHunk: navList[0], boundary: null }
+        : { targetHunk: navList[navList.length - 1], boundary: "last" };
+    }
+    for (let i = navList.length - 1; i >= 0; i--) {
+      if (navList[i].virtual_end <= selectedRowIdx) {
+        return { targetHunk: navList[i], boundary: null };
+      }
+    }
+    return wrapAround
+      ? { targetHunk: navList[navList.length - 1], boundary: null }
+      : { targetHunk: navList[0], boundary: "first" };
+  }
+
   const curIdx = activeHunkId === null
     ? -1
     : navList.findIndex((h) => h.id === activeHunkId);

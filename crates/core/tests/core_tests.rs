@@ -723,3 +723,36 @@ fn test_compare_subfolder_cancel_and_progress() {
     assert_eq!(mid_err.kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(mid_err.to_string(), "SCAN_CANCELLED");
 }
+
+#[test]
+fn test_two_way_from_files_supports_empty_side_for_added_or_deleted_files() {
+    let dir = tempdir().unwrap();
+    let java_file = dir.path().join("Example.java");
+    fs::write(&java_file, "class Example {\n  int x = 1;\n}\n").unwrap();
+
+    // left_only (deleted file in right)
+    let left_only = TwoWaySession::from_files(
+        &java_file,
+        std::path::Path::new(""),
+        DiffOptions::default(),
+    )
+        .expect("from_files should treat empty right path as empty buffer");
+    let left_summary = left_only.summary();
+    assert_eq!(left_summary.left_line_count, 3);
+    assert_eq!(left_summary.right_line_count, 0);
+    assert_eq!(left_summary.stats.deleted_hunks, 1);
+    assert_eq!(left_only.syntax_ext.as_deref(), Some("java"));
+
+    // right_only (added file in right)
+    let right_only = TwoWaySession::from_files(
+        std::path::Path::new(""),
+        &java_file,
+        DiffOptions::default(),
+    )
+        .expect("from_files should treat empty left path as empty buffer");
+    let right_summary = right_only.summary();
+    assert_eq!(right_summary.left_line_count, 0);
+    assert_eq!(right_summary.right_line_count, 3);
+    assert_eq!(right_summary.stats.inserted_hunks, 1);
+    assert_eq!(right_only.syntax_ext.as_deref(), Some("java"));
+}

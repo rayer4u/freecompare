@@ -930,6 +930,9 @@ fn push_coalesced(segments: &mut Vec<InlineSegment>, tag: InlineTag, text: &str)
 }
 
 fn load_side_buffer(path: &Path) -> Result<(TextBuffer, bool, Option<String>), BufferError> {
+    if path.as_os_str().is_empty() {
+        return Ok((TextBuffer::from_str_content(""), false, None));
+    }
     let expanded = expand_path(path);
     let path_str = expanded.to_string_lossy();
     if office::is_office_path(&path_str) {

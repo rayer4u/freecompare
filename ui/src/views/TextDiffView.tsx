@@ -10,7 +10,7 @@ import {
 import { FileBrowserModal } from "../components/FileBrowserModal";
 import { VirtualDiffViewport } from "../engine/VirtualDiffViewport";
 import { t } from "../i18n";
-import { computeNextHunkIndex } from "../utils/preferences";
+import { computeNextHunkIndexFromRow } from "../utils/preferences";
 import {
   buildFileScrollKey,
   type FileScrollSnapshot,
@@ -170,8 +170,14 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     if (list.length === 0) return -1;
     const lp = leftPath().trim();
     const rp = rightPath().trim();
+    const exact = list.findIndex(
+      (item) => item.leftFullPath === lp && item.rightFullPath === rp
+    );
+    if (exact >= 0) return exact;
     return list.findIndex(
-      (item) => item.leftFullPath === lp || item.rightFullPath === rp
+      (item) =>
+        (lp !== "" && item.leftFullPath === lp) ||
+        (rp !== "" && item.rightFullPath === rp)
     );
   });
 
@@ -223,6 +229,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
       fileScrollMemory.set(prevKey, {
         scrollTop: currentScrollTop,
         activeHunkIdx: activeHunkIdx(),
+        selectedRowIdx: selectedRow()?.virtual_idx ?? null,
       });
     }
 
@@ -239,14 +246,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     const shortName = target.relativePath.split("/").pop() ?? target.relativePath;
     props.onUpdateTabTitle?.(shortName);
 
-    if (!target.leftFullPath) {
-      CompareBackendClient.replaceSideText(props.sessionId, true, "");
-    }
-    if (!target.rightFullPath) {
-      CompareBackendClient.replaceSideText(props.sessionId, false, "");
-    }
-
-    await handleLoadDiskPaths(target.leftFullPath, target.rightFullPath, true);
+    await handleLoadDiskPaths(target.leftFullPath, target.rightFullPath, true, true);
 
     const current = summary();
     const firstHunk = current.hunks.length > 0 ? current.hunks[0] : null;
@@ -260,6 +260,16 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
       setActiveHunkIdx(action.activeHunkIdx);
       currentScrollTop = action.scrollTop;
       triggerRestoreScrollTop(action.scrollTop);
+      if (action.selectedRowIdx !== null) {
+        const slice = CompareBackendClient.getViewportSlice(
+          props.sessionId,
+          action.selectedRowIdx,
+          1
+        );
+        setSelectedRow(slice.rows[0] ?? null);
+      } else {
+        setSelectedRow(null);
+      }
     } else {
       setActiveHunkIdx(0);
       triggerScrollToRow(action.row);
@@ -268,7 +278,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
         action.row,
         1
       );
-      if (slice.rows[0]) setSelectedRow(slice.rows[0]);
+      setSelectedRow(slice.rows[0] ?? null);
     }
   };
 
@@ -453,12 +463,45 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     return hunks[idx];
   });
 
+  const refreshSelectedRowAfterMutation = (totalRows: number) => {
+    const prev = selectedRow();
+    if (!prev) return;
+    if (totalRows <= 0) {
+      setSelectedRow(null);
+      return;
+    }
+    const targetIdx = Math.min(prev.virtual_idx, totalRows - 1);
+    const slice = CompareBackendClient.getViewportSlice(props.sessionId, targetIdx, 1);
+    setSelectedRow(slice.rows[0] ?? null);
+  };
+
+  const prevHunkDisabled = createMemo(() => {
+    const hunks = summary().hunks;
+    if (hunks.length === 0) return true;
+    if (wrapAroundNavigation()) return false;
+    return (
+      computeNextHunkIndexFromRow(hunks, selectedRow(), activeHunkIdx(), -1, false)
+        .boundary === "first"
+    );
+  });
+
+  const nextHunkDisabled = createMemo(() => {
+    const hunks = summary().hunks;
+    if (hunks.length === 0) return true;
+    if (wrapAroundNavigation()) return false;
+    return (
+      computeNextHunkIndexFromRow(hunks, selectedRow(), activeHunkIdx(), 1, false)
+        .boundary === "last"
+    );
+  });
+
   const jumpToHunk = (delta: number) => {
     const hunks = summary().hunks;
     if (hunks.length === 0) return;
-    const { nextIdx, boundary } = computeNextHunkIndex(
+    const { nextIdx, boundary } = computeNextHunkIndexFromRow(
+      hunks,
+      selectedRow(),
       activeHunkIdx(),
-      hunks.length,
       delta,
       wrapAroundNavigation()
     );
@@ -494,6 +537,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     }
     const nextSummary = CompareBackendClient.mergeHunk(props.sessionId, hunkId, direction);
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
     showToast(
       direction === "left_to_right"
@@ -514,6 +558,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
       newText
     );
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
     showToast(
       t("text_diff.line_updated", {
@@ -582,6 +627,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     lastLoadedRightPath = tmpLoaded;
     const nextSummary = CompareBackendClient.swapSides(props.sessionId);
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
     showToast(t("text_diff.swap_toast"));
   };
@@ -599,6 +645,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
       filter
     );
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
     callRustRpc("update_user_preferences", { text_row_filter: filter }).catch(() => {});
   };
@@ -615,6 +662,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
       rowFilter()
     );
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
     callRustRpc("update_user_preferences", {
       ignore_whitespace: next.ignore_whitespace,
@@ -629,6 +677,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     }
     const nextSummary = CompareBackendClient.undoSide(props.sessionId, isLeft);
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
   };
 
@@ -639,6 +688,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     }
     const nextSummary = CompareBackendClient.redoSide(props.sessionId, isLeft);
     setSummary(nextSummary);
+    refreshSelectedRowAfterMutation(nextSummary.total_virtual_rows);
     setVersionTick((t) => t + 1);
   };
 
@@ -734,16 +784,17 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
   const handleLoadDiskPaths = async (
     overrideL?: string,
     overrideR?: string,
-    skipAutoScroll = false
+    skipAutoScroll = false,
+    replaceBothSides = false
   ) => {
     const l = (overrideL ?? leftPath()).trim();
     const r = (overrideR ?? rightPath()).trim();
     if (!l && !r) return;
-    if (l && !r) {
+    if (!replaceBothSides && l && !r) {
       await handleLoadSingleDiskFile(true, l);
       return;
     }
-    if (!l && r) {
+    if (!replaceBothSides && !l && r) {
       await handleLoadSingleDiskFile(false, r);
       return;
     }
@@ -1199,7 +1250,12 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
     }
     mountedOnce = true;
     if (props.initialLeftPath || props.initialRightPath) {
-      await handleLoadDiskPaths(props.initialLeftPath, props.initialRightPath);
+      await handleLoadDiskPaths(
+        props.initialLeftPath,
+        props.initialRightPath,
+        false,
+        true
+      );
     }
   });
 
@@ -1250,10 +1306,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
           <button
             class="bc-tool-btn"
             onClick={() => jumpToHunk(-1)}
-            disabled={
-              summary().hunks.length === 0 ||
-              (!wrapAroundNavigation() && activeHunkIdx() <= 0)
-            }
+            disabled={prevHunkDisabled()}
             title={t("text_diff.prev_diff_tip")}
           >
             {t("text_diff.prev_diff")}
@@ -1261,10 +1314,7 @@ export const TextDiffView: Component<TextDiffViewProps> = (props) => {
           <button
             class="bc-tool-btn"
             onClick={() => jumpToHunk(1)}
-            disabled={
-              summary().hunks.length === 0 ||
-              (!wrapAroundNavigation() && activeHunkIdx() >= summary().hunks.length - 1)
-            }
+            disabled={nextHunkDisabled()}
             title={t("text_diff.next_diff_tip")}
           >
             {t("text_diff.next_diff")}

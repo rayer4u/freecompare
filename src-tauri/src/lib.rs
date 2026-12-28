@@ -289,19 +289,22 @@ impl AppBackend {
                         let flattened =
                             freecompare_core::collect_git_difftool_flattened_files(&left, &right);
                         if let Some(first) = flattened.first() {
-                            let resp = self.open_two_way_files(
-                                &first.left_full_path,
-                                &first.right_full_path,
-                                DiffOptions::default(),
-                                200,
-                            )?;
+                            let session_id = self
+                                .open_two_way_files(
+                                    &first.left_full_path,
+                                    &first.right_full_path,
+                                    DiffOptions::default(),
+                                    200,
+                                )
+                                .ok()
+                                .map(|r| r.session_id);
                             let first_title = Path::new(&first.relative_path)
                                 .file_name()
                                 .map(|s| s.to_string_lossy().to_string())
                                 .unwrap_or_else(|| first.relative_path.clone());
                             let launch = StartupLaunchSession {
                                 kind: Some(SessionKind::TwoWayText),
-                                session_id: Some(resp.session_id),
+                                session_id,
                                 title: first_title,
                                 left_path: first.left_full_path.clone(),
                                 right_path: first.right_full_path.clone(),
@@ -778,12 +781,37 @@ impl AppBackend {
         options: DiffOptions,
         initial_row_count: usize,
     ) -> Result<OpenTwoWayResponse, String> {
-        self.prime_saved_sftp_credentials(left_path);
-        self.prime_saved_sftp_credentials(right_path);
-        let left_expanded = expand_path(left_path);
-        let right_expanded = expand_path(right_path);
-        let left_str = canonical_or_display(&left_expanded);
-        let right_str = canonical_or_display(&right_expanded);
+        let left_trimmed = left_path.trim();
+        let right_trimmed = right_path.trim();
+        if left_trimmed.is_empty() && right_trimmed.is_empty() {
+            return Err("无法读取文件: 左右路径均为空".to_string());
+        }
+        if !left_trimmed.is_empty() {
+            self.prime_saved_sftp_credentials(left_trimmed);
+        }
+        if !right_trimmed.is_empty() {
+            self.prime_saved_sftp_credentials(right_trimmed);
+        }
+        let left_expanded = if left_trimmed.is_empty() {
+            PathBuf::new()
+        } else {
+            expand_path(left_trimmed)
+        };
+        let right_expanded = if right_trimmed.is_empty() {
+            PathBuf::new()
+        } else {
+            expand_path(right_trimmed)
+        };
+        let left_str = if left_trimmed.is_empty() {
+            String::new()
+        } else {
+            canonical_or_display(&left_expanded)
+        };
+        let right_str = if right_trimmed.is_empty() {
+            String::new()
+        } else {
+            canonical_or_display(&right_expanded)
+        };
         let session = TwoWaySession::from_files(&left_expanded, &right_expanded, options)
             .map_err(|e| format!("无法读取文件 ({left_str} vs {right_str}): {e}"))?;
         let summary = session.summary();
@@ -798,11 +826,16 @@ impl AppBackend {
             .write()
             .insert(session_id.clone(), session);
 
-        let title = format!(
-            "{} ↔ {}",
-            file_name_label(&left_expanded),
-            file_name_label(&right_expanded)
-        );
+        let title = match (left_trimmed.is_empty(), right_trimmed.is_empty()) {
+            (false, false) => format!(
+                "{} ↔ {}",
+                file_name_label(&left_expanded),
+                file_name_label(&right_expanded)
+            ),
+            (false, true) => file_name_label(&left_expanded),
+            (true, false) => file_name_label(&right_expanded),
+            (true, true) => "新建比较".to_string(),
+        };
         self.manager.record_recent(
             title,
             SessionKind::TwoWayText,

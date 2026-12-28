@@ -47,6 +47,7 @@ export const Merge3WayView: Component<Merge3WayViewProps> = (props) => {
     "left" | "base" | "right" | null
   >(null);
   const [activeHunkId, setActiveHunkId] = createSignal<number | null>(null);
+  const [selectedRowIdx, setSelectedRowIdx] = createSignal<number | null>(null);
   const [toast, setToast] = createSignal<string | null>(null);
   let lastReportedTitle = "";
   let lastLoadedKey = "";
@@ -90,6 +91,7 @@ export const Merge3WayView: Component<Merge3WayViewProps> = (props) => {
 
   const scrollToHunk = (hunk: ThreeWayHunk) => {
     setActiveHunkId(hunk.id);
+    setSelectedRowIdx(hunk.virtual_start);
     const targetTop = Math.max(0, hunk.virtual_start * THREE_WAY_ROW_HEIGHT - 48);
     scrollSyncLock = "left";
     if (scrollLockTimer !== undefined) {
@@ -114,7 +116,8 @@ export const Merge3WayView: Component<Merge3WayViewProps> = (props) => {
       hunks,
       activeHunkId(),
       delta,
-      wrapAround
+      wrapAround,
+      selectedRowIdx()
     );
     if (boundary === "first") {
       notify(t("merge_3way.reached_first_conflict"));
@@ -604,7 +607,17 @@ export const Merge3WayView: Component<Merge3WayViewProps> = (props) => {
                       row.hunk_id !== null && row.hunk_id === activeHunkId()
                         ? "three-way-row-active"
                         : ""
+                    } ${
+                      selectedRowIdx() === row.virtual_idx
+                        ? "three-way-row-selected"
+                        : ""
                     }`}
+                    onClick={() => {
+                      setSelectedRowIdx(row.virtual_idx);
+                      if (row.hunk_id !== null) {
+                        setActiveHunkId(row.hunk_id);
+                      }
+                    }}
                   >
                     <span class="line-num-gutter">{row.left_line_no ?? ""}</span>
                     <span class="line-code-content">{row.left_text ?? ""}</span>
@@ -636,7 +649,17 @@ export const Merge3WayView: Component<Merge3WayViewProps> = (props) => {
                       row.hunk_id !== null && row.hunk_id === activeHunkId()
                         ? "three-way-row-active"
                         : ""
+                    } ${
+                      selectedRowIdx() === row.virtual_idx
+                        ? "three-way-row-selected"
+                        : ""
                     }`}
+                    onClick={() => {
+                      setSelectedRowIdx(row.virtual_idx);
+                      if (row.hunk_id !== null) {
+                        setActiveHunkId(row.hunk_id);
+                      }
+                    }}
                   >
                     <span class="line-num-gutter">{row.base_line_no ?? ""}</span>
                     <span class="line-code-content">{row.base_text ?? ""}</span>
@@ -668,7 +691,17 @@ export const Merge3WayView: Component<Merge3WayViewProps> = (props) => {
                       row.hunk_id !== null && row.hunk_id === activeHunkId()
                         ? "three-way-row-active"
                         : ""
+                    } ${
+                      selectedRowIdx() === row.virtual_idx
+                        ? "three-way-row-selected"
+                        : ""
                     }`}
+                    onClick={() => {
+                      setSelectedRowIdx(row.virtual_idx);
+                      if (row.hunk_id !== null) {
+                        setActiveHunkId(row.hunk_id);
+                      }
+                    }}
                   >
                     <span class="line-num-gutter">{row.right_line_no ?? ""}</span>
                     <span class="line-code-content">{row.right_text ?? ""}</span>

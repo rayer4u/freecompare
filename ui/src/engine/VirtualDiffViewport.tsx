@@ -79,8 +79,10 @@ export const VirtualDiffViewport: Component<VirtualDiffViewportProps> = (props) 
     void props.scrollTriggerTick;
     const targetRow = props.scrollTriggerRow;
     if (targetRow !== null && targetRow !== undefined && scrollContainerRef) {
-      const targetTop = Math.max(0, targetRow * ROW_HEIGHT - viewportHeight() / 3);
-      scrollContainerRef.scrollTo({ top: targetTop, behavior: "smooth" });
+      const vh = scrollContainerRef.clientHeight || 560;
+      const targetTop = Math.max(0, targetRow * ROW_HEIGHT - vh / 3);
+      scrollContainerRef.scrollTop = targetTop;
+      setScrollTop(scrollContainerRef.scrollTop);
     }
   });
 

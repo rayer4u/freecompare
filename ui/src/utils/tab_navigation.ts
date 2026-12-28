@@ -24,6 +24,7 @@ export function resolveParentTabOnClose(
 export interface FileScrollSnapshot {
   scrollTop: number;
   activeHunkIdx: number;
+  selectedRowIdx?: number | null;
 }
 
 export function buildFileScrollKey(leftPath: string, rightPath: string): string {
@@ -36,7 +37,12 @@ export function resolveSiblingScrollTarget(
   rightPath: string,
   firstHunkVirtualStart: number | null
 ):
-  | { mode: "restore"; scrollTop: number; activeHunkIdx: number }
+  | {
+      mode: "restore";
+      scrollTop: number;
+      activeHunkIdx: number;
+      selectedRowIdx: number | null;
+    }
   | { mode: "jump_row"; row: number } {
   const saved = memory.get(buildFileScrollKey(leftPath, rightPath));
   if (saved) {
@@ -44,6 +50,7 @@ export function resolveSiblingScrollTarget(
       mode: "restore",
       scrollTop: saved.scrollTop,
       activeHunkIdx: saved.activeHunkIdx,
+      selectedRowIdx: saved.selectedRowIdx ?? null,
     };
   }
   return {
