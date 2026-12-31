@@ -137,11 +137,7 @@ fn strip_suffix_components(full: &Path, suffix: &Path) -> Option<PathBuf> {
     let split_idx = full_comps.len() - suffix_comps.len();
     if full_comps[split_idx..] == suffix_comps[..] {
         full_comps.truncate(split_idx);
-        let mut out = PathBuf::new();
-        for c in full_comps {
-            out.push(c.as_os_str());
-        }
-        Some(out)
+        Some(full_comps.into_iter().collect())
     } else {
         None
     }
@@ -656,10 +652,18 @@ pub fn collect_git_difftool_flattened_files(
     left_root: &str,
     right_root: &str,
 ) -> Vec<SiblingDiffFileItem> {
+    collect_git_difftool_flattened_files_with_root(left_root, right_root, None)
+}
+
+fn collect_git_difftool_flattened_files_with_root(
+    left_root: &str,
+    right_root: &str,
+    repo_root_hint: Option<&str>,
+) -> Vec<SiblingDiffFileItem> {
     let left_base = expand_path(left_root);
     let right_base = expand_path(right_root);
     let mut out = Vec::new();
-    collect_dir_pair_flattened(&left_base, &right_base, "", None, &mut out);
+    collect_dir_pair_flattened(&left_base, &right_base, "", repo_root_hint, &mut out);
     out
 }
 
@@ -806,13 +810,26 @@ mod tests {
         run_git(&super_repo, &["add", "vendor/sub", ".gitmodules"]);
         run_git(&super_repo, &["commit", "-m", "add sub at v1"]);
 
-        // Simulate `git difftool -d` symlink in diff_right for root repo inference
+        // Simulate `git difftool -d` symlink in diff_right for root repo inference on Unix.
+        // On Windows, `git difftool -d` copies files and `fcompare` relies on CWD / `repo_root_hint`.
         #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            super_repo.join("README.md"),
-            diff_right.join("README.md"),
-        )
-        .unwrap();
+        let has_root_symlink = {
+            std::os::unix::fs::symlink(
+                super_repo.join("README.md"),
+                diff_right.join("README.md"),
+            )
+            .unwrap();
+            true
+        };
+        #[cfg(not(unix))]
+        let has_root_symlink = false;
+
+        let super_repo_str = super_repo.to_string_lossy().to_string();
+        let inferred_or_hint = if has_root_symlink {
+            None
+        } else {
+            Some(super_repo_str.as_str())
+        };
 
         let left_marker = diff_left.join("vendor/sub");
         let right_marker = diff_right.join("vendor/sub");
@@ -870,7 +887,7 @@ mod tests {
             "vendor/sub",
             &diff_left.to_string_lossy(),
             &diff_right.to_string_lossy(),
-            None,
+            inferred_or_hint,
         )
         .unwrap();
         assert!(res_dirty.is_submodule);
@@ -896,7 +913,7 @@ mod tests {
             "vendor/sub",
             &diff_left.to_string_lossy(),
             &diff_right.to_string_lossy(),
-            None,
+            inferred_or_hint,
         )
         .unwrap();
         assert!(res_zero.is_submodule);
@@ -911,14 +928,31 @@ mod tests {
         // Test D: `collect_git_difftool_flattened_files` flattens regular files + submodule files
         fs::write(diff_left.join("README.md"), "super old\n").unwrap();
         fs::write(&right_marker, format!("Subproject commit {sha2}\n")).unwrap();
-        let flattened = collect_git_difftool_flattened_files(
-            &diff_left.to_string_lossy(),
-            &diff_right.to_string_lossy(),
-        );
+        let flattened = if has_root_symlink {
+            collect_git_difftool_flattened_files(
+                &diff_left.to_string_lossy(),
+                &diff_right.to_string_lossy(),
+            )
+        } else {
+            collect_git_difftool_flattened_files_with_root(
+                &diff_left.to_string_lossy(),
+                &diff_right.to_string_lossy(),
+                Some(&super_repo_str),
+            )
+        };
         let rels: Vec<_> = flattened.iter().map(|i| i.relative_path.as_str()).collect();
         assert_eq!(rels, vec!["README.md", "vendor/sub/added.txt", "vendor/sub/lib.rs"]);
         assert_eq!(flattened[1].status, "right_only");
         assert_eq!(flattened[2].status, "modified");
+
+        // Also cover explicit `repo_root_hint` on all platforms (including Unix CI)
+        let flattened_hint = collect_git_difftool_flattened_files_with_root(
+            &diff_left.to_string_lossy(),
+            &diff_right.to_string_lossy(),
+            Some(&super_repo_str),
+        );
+        let rels_hint: Vec<_> = flattened_hint.iter().map(|i| i.relative_path.as_str()).collect();
+        assert_eq!(rels_hint, vec!["README.md", "vendor/sub/added.txt", "vendor/sub/lib.rs"]);
 
         let _ = fs::remove_dir_all(&tmp);
     }
